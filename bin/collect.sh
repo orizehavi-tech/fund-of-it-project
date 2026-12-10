@@ -8,7 +8,7 @@ NOAA_URL="https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecas
 GFZ_FC_URL="https://spaceweather.gfz.de/fileadmin/Kp-Forecast/CSV/kp_product_file_FORECAST_PAGER_SWIFT_LAST.json"
 
 # Polite identification for the server admins
-USER_AGENT="KpForecastAccuracy/1.0 (Ori Zehavi, Tal Roup; CONTACT_EMAIL@post.runi.ac.il; +https://github.com/orizehavi-tech/fund-of-it-project) curl"
+USER_AGENT="KpForecastAccuracy/1.0 (Ori Zehavi, Tal Roup; ori.zehavi@post.runi.ac.il; +https://github.com/orizehavi-tech/fund-of-it-project) curl"
 
 # One timestamp for the whole run, UTC only
 now_epoch=$(date -u +%s)
