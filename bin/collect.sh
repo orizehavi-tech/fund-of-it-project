@@ -67,15 +67,25 @@ fetch NOAA_FORECAST "$NOAA_URL"   "$work/noaa.json"
 fetch GFZ_FORECAST  "$GFZ_FC_URL" "$work/gfz_fc.json"
 fetch GFZ_KP        "$GFZ_KP_URL" "$work/gfz_kp.json"
 
-# NOAA: non-empty array of rows that have a time and a Kp value
+# Checks follow the fields we committed to in SOURCE.md
+# NOAA: every row has time_tag, kp and observed, and at least one row is a forecast
 check NOAA_FORECAST "$work/noaa.json" \
-  'type == "array" and length > 0 and all(.[]; type == "object" and has("time_tag") and has("kp"))'
-# GFZ forecast: object with forecast times and a median column
+  'type == "array" and length > 0
+   and all(.[]; type == "object" and has("time_tag") and has("kp") and has("observed"))
+   and any(.[]; .observed == "predicted")'
+# GFZ forecast: non-empty Time (UTC) column, a numeric median for every time row
 check GFZ_FORECAST "$work/gfz_fc.json" \
-  'type == "object" and has("Time (UTC)") and has("median") and (.["Time (UTC)"] | length > 0)'
-# GFZ recorded Kp: matching non-empty datetime and Kp lists
+  'type == "object"
+   and (.["Time (UTC)"] | type == "object" and length > 0)
+   and (.median | type == "object")
+   and (.median | keys) == (.["Time (UTC)"] | keys)
+   and all(.median[]; type == "number")'
+# GFZ recorded Kp: non-empty datetime list, with Kp and status lists of the same length
 check GFZ_KP "$work/gfz_kp.json" \
-  'type == "object" and (.datetime | type == "array" and length > 0) and (.Kp | length) == (.datetime | length)'
+  'type == "object"
+   and (.datetime | type == "array" and length > 0)
+   and (.Kp | length) == (.datetime | length)
+   and (.status | length) == (.datetime | length)'
 
 # Build one snapshot in the same structure as the manual samples
 jq -n \
