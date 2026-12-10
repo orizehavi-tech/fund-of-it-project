@@ -7,6 +7,9 @@ set -euo pipefail
 NOAA_URL="https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json"
 GFZ_FC_URL="https://spaceweather.gfz.de/fileadmin/Kp-Forecast/CSV/kp_product_file_FORECAST_PAGER_SWIFT_LAST.json"
 
+# Polite identification for the server admins
+USER_AGENT="KpForecastAccuracy/1.0 (Ori Zehavi, Tal Roup; CONTACT_EMAIL@post.runi.ac.il; +https://github.com/orizehavi-tech/fund-of-it-project) curl"
+
 # One timestamp for the whole run, UTC only
 now_epoch=$(date -u +%s)
 day=$(date -u -d "@$now_epoch" +%Y-%m-%d)
@@ -26,22 +29,53 @@ if [ -e "$out_file" ]; then
     exit 1
 fi
 
-# Work in a temp dir outside raw/ so a half-written file never lands in raw/
+# Work in a temp dir outside raw/ so a half-written or bad file never lands in raw/
 mkdir -p tmp
 work=$(mktemp -d tmp/collect.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
-# Download each source; --fail = HTTP errors count as failure, timeouts so cron never hangs
-fetch() {
-    curl -sS --fail --location --connect-timeout 15 --max-time 60 \
-         --retry 2 --retry-delay 5 "$1" > "$2"
-    jq empty "$2"                      # must be valid JSON
-    date -u +%Y-%m-%dT%H:%M:%SZ > "$2.time"
+fail() {
+    echo "collect.sh: $*" >&2
+    exit 1
 }
 
-fetch "$NOAA_URL"   "$work/noaa.json"
-fetch "$GFZ_FC_URL" "$work/gfz_fc.json"
-fetch "$GFZ_KP_URL" "$work/gfz_kp.json"
+# fetch NAME URL OUTFILE
+# (a) --retry/--retry-delay: retry when no answer arrives (timeouts, refused connection, 5xx/429)
+# (b) --max-time: give up on an attempt that hangs or downloads far more than expected
+# (c) --user-agent: tell the server who we are
+# (d) keep the file only if the HTTP response code is 200
+fetch() {
+    local name=$1 url=$2 out=$3 code
+    code=$(curl -sS --location \
+                --connect-timeout 15 --max-time 60 \
+                --retry 5 --retry-delay 10 --retry-connrefused \
+                --user-agent "$USER_AGENT" \
+                --output "$out" --write-out '%{http_code}' \
+                "$url") || fail "$name: curl failed (exit $?)"
+    [ "$code" = "200" ] || fail "$name: HTTP $code from $url"
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$out.time"
+}
+
+# check NAME FILE JQ_FILTER - file must be non-empty, valid JSON and match the expected shape
+check() {
+    local name=$1 file=$2 filter=$3
+    [ -s "$file" ] || fail "$name: empty response"
+    jq -e "$filter" "$file" > /dev/null 2>&1 || fail "$name: not valid JSON or unexpected format"
+}
+
+fetch NOAA_FORECAST "$NOAA_URL"   "$work/noaa.json"
+fetch GFZ_FORECAST  "$GFZ_FC_URL" "$work/gfz_fc.json"
+fetch GFZ_KP        "$GFZ_KP_URL" "$work/gfz_kp.json"
+
+# NOAA: non-empty array of rows that have a time and a Kp value
+check NOAA_FORECAST "$work/noaa.json" \
+  'type == "array" and length > 0 and all(.[]; type == "object" and has("time_tag") and has("kp"))'
+# GFZ forecast: object with forecast times and a median column
+check GFZ_FORECAST "$work/gfz_fc.json" \
+  'type == "object" and has("Time (UTC)") and has("median") and (.["Time (UTC)"] | length > 0)'
+# GFZ recorded Kp: matching non-empty datetime and Kp lists
+check GFZ_KP "$work/gfz_kp.json" \
+  'type == "object" and (.datetime | type == "array" and length > 0) and (.Kp | length) == (.datetime | length)'
 
 # Build one snapshot in the same structure as the manual samples
 jq -n \
@@ -63,7 +97,12 @@ jq -n \
      }
    }' > "$work/snapshot.json"
 
-# Only now, when the file is complete, move it into raw/
+# Final check on the whole snapshot before it may enter raw/
+check SNAPSHOT "$work/snapshot.json" \
+  '(.sources | keys) == ["GFZ_FORECAST", "GFZ_KP", "NOAA_FORECAST"]'
+
+# Only now, when the file is complete and checked, move it into raw/
 mkdir -p "$out_dir"
 mv -n "$work/snapshot.json" "$out_file"
+[ -e "$out_file" ] || fail "could not move snapshot to $out_file"
 echo "collect.sh: saved $out_file"
