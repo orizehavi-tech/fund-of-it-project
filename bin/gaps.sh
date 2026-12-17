@@ -1,22 +1,11 @@
 #!/bin/bash
 # gaps.sh - prints the date and time of raw/ files that cron should have created but are missing.
-# cron runs collect.sh every 3 hours:  0 */3 * * *
-# collect.sh saves each file as raw/YYYY-mm-dd/HHMM.json (UTC time).
+# cron on the server: 0 */3 * * *  (server time is Israel time, IST +0200)
+# so collect.sh runs at 01,04,07,10,13,16,19,22 UTC and saves raw/YYYY-mm-dd/HHMM.json (UTC).
+# Run from the project folder: bash bin/gaps.sh
 
-cd "$HOME/fund-of-it-project"
-
-# The day cron started collecting on the course server
-FIRST_DAY="2026-12-04"
-
-# The first file of that day, e.g. raw/2026-12-04/0000.json
-first_file=$(ls raw/$FIRST_DAY/*.json | head -1)
-
-# Take the date and the hour out of the file path
-day=$(echo $first_file | cut -d/ -f2)
-hour=$(echo $first_file | cut -d/ -f3 | cut -c1-2)
-
-# Convert the start time and the current time to seconds
-start=$(date -u -d "$day $hour:00" +%s)
+# First cron run on the server: 2026-12-03 10:00 UTC (12:00 Israel time)
+start=$(date -u -d "2026-12-03 10:00" +%s)
 # Stop 10 minutes before now, so a run that is still in progress is not reported
 now=$(( $(date -u +%s) - 600 ))
 
